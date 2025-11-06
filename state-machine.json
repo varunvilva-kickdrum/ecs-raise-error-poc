@@ -1,0 +1,68 @@
+{
+  "Comment": "Test ECS-Fargate Task with Step Functions and SNS Error Notification",
+  "StartAt": "RunFargate",
+  "States": {
+    "RunFargate": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::ecs:runTask.waitForTaskToken",
+      "Parameters": {
+        "Cluster": "stepfn-demo-cluster",
+        "TaskDefinition": "stepfn-demo-task",
+        "LaunchType": "FARGATE",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "Subnets": ["subnet-46094a2e"],
+            "SecurityGroups": ["sg-608ccc0a"],
+            "AssignPublicIp": "ENABLED"
+          }
+        },
+        "Overrides": {
+          "ContainerOverrides": [
+            {
+              "Name": "mycontainer",
+              "Environment": [
+                { "Name": "TASK_TOKEN", "Value.$": "$$.Task.Token" },
+                { "Name": "FAIL", "Value.$": "$.fail" },
+                { "Name": "MESSAGE", "Value.$": "$.message" }
+              ]
+            }
+          ]
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "NotifySNSError"
+        }
+      ],
+      "End": true
+    },
+    "NotifySNSError": {
+      "Type": "Pass",
+      "Parameters": {
+        "errorDetails": {
+          "Error.$": "$.error.Error",
+          "Cause.$": "$.error.Cause",
+          "ExecutionArn.$": "$$.Execution.Id",
+          "StateMachineArn.$": "$$.StateMachine.Id",
+          "StateName": "RunFargate",
+          "Timestamp.$": "$$.State.EnteredTime"
+        },
+        "originalInput.$": "$"
+      },
+      "Next": "PublishToSNS"
+    },
+    "PublishToSNS": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:REGION:ACCOUNT_ID:your-error-topic",
+        "Message.$": "States.JsonToString($.errorDetails)",
+        "Subject": "ECS Task Failure Notification"
+      },
+      "ResultPath": "$.snsResult",
+      "End": true
+    }
+  }
+}
